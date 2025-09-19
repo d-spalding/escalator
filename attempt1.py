@@ -26,6 +26,11 @@ taper_t = 0.22  # Taper thickness.
 w_sin = 0.9 # width of SiN waveguide
 t_sin = 0.25 # thickness of SiN waveguide
 
+s_taper_l = 25  # SiN Taper length.
+s_taper_w_in = 0.49  # SiN Taper tip width.
+s_taper_w_out = 0.9  # SiN Taper output width.
+s_taper_t = 0.25  # SiN Taper thickness.
+
 gap = 0.345   # gap between two waveguides
 # Extra space around the taper at x,y directions.
 pad_x = 2 * lda0
@@ -65,7 +70,7 @@ def straight_waveguide(x0, y0, z0, x1, y1, wg_width, wg_thickness, medium, sidew
         cell,
         gds_layer=1,
         axis=2,
-        slab_bounds=(z0 - wg_thickness / 2 - gap, z0 + wg_thickness / 2 - gap),
+        slab_bounds=(z0 - wg_thickness / 2, z0 + wg_thickness / 2),
         sidewall_angle=sidewall_angle,
     )
 
@@ -114,12 +119,62 @@ def get_taper(
     # Inverted taper structure using a PolySlab.
     taper = td.Structure(
         geometry=td.PolySlab(
-            vertices=taper_polygon, axis=2, slab_bounds=(-taper_t / 2, taper_t / 2)
+            vertices=taper_polygon, axis=2, slab_bounds=(-taper_t / 2 - gap, taper_t / 2 - gap)
         ),
         medium=Diam,
         name=tap_name,
     )
     return taper
+s_tap_names = ["s_quadratic"]
+
+def get_s_taper(
+    s_taper_shape="linear",
+    s_init_coord=[-inf_eff, s_taper_w_out / 2],
+    s_end_coord=[s_taper_l - pad_x, s_taper_w_in / 2],
+):
+    """Return a polygon composed of the taper vertices given the desired shape."""
+
+    # s_x0 = s_init_coord[0]
+    # s_x1 = s_end_coord[0]
+    # s_y0 = s_init_coord[1]
+    # s_y1 = s_end_coord[1]
+    s_x0 = pad_x
+    s_x1 = 25
+    s_y0 = s_taper_w_out/2
+    s_y1 = s_taper_w_in/2
+    s_x = np.linspace(s_x0, s_x1, 41)
+
+    s_tap_name = "linear_tap"
+    if s_taper_shape == "s_quadratic":
+        s_alpha = ((s_x - s_x0) / (s_x1 - s_x0)) ** 2
+        s_tap_name = "s_quadratic_tap"
+    elif s_taper_shape == "exponential":
+        s_alpha = np.expm1((s_x - s_x0) / (s_x1 - s_x0)) / np.expm1(1)
+        s_tap_name = "exponential_tap"
+    elif s_taper_shape == "linear":
+        s_alpha = (s_x - s_x0) / (s_x1 - s_x0)
+    else:
+        print(
+            "taper_shape is neither 'linear', 's_quadratic', or 'exponential'!\n"
+            + "Linear taper shape returned!"
+        )
+        s_alpha = (s_x - s_x0) / (s_x1 - s_x0)
+
+    s_y = s_y0 + s_alpha * (s_y1 - s_y0)
+    s_upper_bound = [[xv, yv] for xv, yv in zip(s_x, s_y)] + [[25, s_y1]]
+    s_lower_bound = [[25, -s_y1]] + [[xv, -yv] for xv, yv in zip(s_x[::-1], s_y[::-1])]
+    s_taper_polygon = s_upper_bound + s_lower_bound
+
+    # Inverted taper structure using a PolySlab.
+    s_taper = td.Structure(
+        geometry=td.PolySlab(
+            vertices=s_taper_polygon, axis=2, slab_bounds=(-s_taper_t / 2, s_taper_t / 2)
+        ),
+        medium=SiN,
+        name=s_tap_name,
+    )
+    return s_taper
+
 def get_simulations(
     tap_length=taper_l,
     tap_w_in=taper_w_in,
@@ -190,7 +245,7 @@ def get_simulations(
     x0=-inf_eff,
     y0=0,
     z0=0,
-    x1=tap_length,
+    x1=pad_x,
     y1=0,
     wg_width=w_sin,
     wg_thickness=t_sin,
@@ -206,6 +261,12 @@ def get_simulations(
             init_coord=[pad_x, tap_w_in / 2],
             end_coord=[Lx - pad_x, tap_w_out / 2],
         )
+    for s_t_name in s_tap_names:
+        s_taper_poly = get_s_taper(
+            s_t_name,
+            s_init_coord=[-inf_eff, s_taper_w_out / 2],
+            s_end_coord=[Lx - pad_x, s_taper_w_in / 2],
+        )    
 
         sim_tap.append(
             td.Simulation(
@@ -213,7 +274,7 @@ def get_simulations(
                 size=(Lx, Ly, Lz),
                 medium=SiO2,
                 grid_spec=td.GridSpec.auto(min_steps_per_wvl=15, wavelength=lda0),
-                structures=[taper_poly, waveguide],
+                structures=[taper_poly, s_taper_poly, waveguide],
                 sources=[mode_source_sin],
                 normalize_index=0,
                 monitors=[field_monitor_xy, field_input, field_middle, field_output, mode_monitor_diam],
@@ -238,7 +299,7 @@ sim_tap["quadratic"].plot(y=0, ax=axs[1])
 #axs.set_title("quadratic")
 plt.show()
 sim_data = web.run(
-    simulation=sim_tap["quadratic"], task_name="637.try8", path="data/simulation_data.hdf5"
+    simulation=sim_tap["quadratic"], task_name="attempt1", path="data/simulation_data.hdf5"
 )
 fig, axs = plt.subplots(1, 1, tight_layout=True, figsize=(10, 3))
 sim_data.plot_field(field_monitor_name="field_xy", field_name="E", val="abs", ax=axs)
